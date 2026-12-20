@@ -14,6 +14,26 @@ Rcplex2 <- function(cvec, Amat, bvec, Qmat = NULL, lb = 0, ub = Inf,
                    control = list(), objsense = c("min", "max"), sense = "L",
                    vtype = NULL, n = 1, tuning = FALSE)
 {
+    ## local patch: when gGnome was built without CPLEX, solve with Gurobi instead
+    ## (used by maxflow / peel / walks; returns the Rcplex-style fields those callers read)
+    if (!is.loaded("Rcplex_free", PACKAGE = "gGnome") && requireNamespace("gurobi", quietly = TRUE)) {
+        nc = ncol(Amat); nr = nrow(Amat)
+        if (missing(objsense)) objsense = "min"
+        if (length(lb) == 1L) lb = rep(lb, nc)
+        if (length(ub) == 1L) ub = rep(ub, nc)
+        if (length(sense) == 1L) sense = rep(sense, nr)
+        if (is.null(vtype)) vtype = "C"
+        if (length(vtype) == 1L) vtype = rep(vtype, nc)
+        gctl = list(trace = as.numeric(isTRUE(control$trace > 0)))
+        if (!is.null(control$epgap)) gctl$epgap = control$epgap
+        if (!is.null(control$tilim)) gctl$tilim = control$tilim
+        sol = run_gurobi(cvec = cvec, Amat = Amat, bvec = bvec,
+                         Qmat = if (is.null(Qmat)) NULL else Qmat / 2, ## CPLEX minimizes 0.5 x'Qx, Gurobi x'Qx
+                         lb = lb, ub = ub, sense = sense, vtype = vtype,
+                         objsense = objsense, control = gctl)
+        return(list(xopt = sol$x, obj = sol$objval, status = sol$status,
+                    extra = list(), epgap = sol$mipgap))
+    }
     ## check constraints matrix A
     stopifnot((is(Amat, "matrix") && is.double(Amat)) ||
               is(Amat, "dsparseMatrix") ||

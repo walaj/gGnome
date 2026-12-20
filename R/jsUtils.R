@@ -1191,7 +1191,7 @@ cov2cov.js = function(cov, meta.js = NULL, js.type = 'gGnome.js', field = 'ratio
     }
 
     cn.converted = FALSE
-    if (!is.na(gg) & convert.to.cn == TRUE){
+    if (!(is.atomic(gg) && length(gg) == 1 && is.na(gg)) && isTRUE(convert.to.cn)){
         tryCatch({
             purity = gg$meta$purity
             ploidy = gg$meta$ploidy
