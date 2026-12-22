@@ -928,6 +928,66 @@ read_vcf = function (fn, gr = NULL, hg = "hg19", geno = NULL, swap.header = NULL
     return(out)
 }
 
+#' @name read.svaba.bps
+#' @title read.svaba.bps
+#'
+#' @description
+#' Read the SV rows of a svaba breakpoint table as junctions
+#'
+#' @details
+#' Takes any svaba `bps.txt[.gz]` table (raw, sorted, dedup, pass, pass.somatic).
+#' Rows with type INDEL are dropped, as are rows whose `conf` is not PASS. The
+#' result is the same GRangesList read.juncs gives for the breakend VCF that
+#' `svaba tovcf --always-bnd` writes from the same table: same positions, and
+#' strands flipped from the table's (svaba gives the strand of the aligned
+#' segment, a junction the side it leaves from). Metadata use the VCF's names
+#' (EVENT, EVDNC, SPAN, MAXLOD, SOMLOD, MAPQ, ...), plus AD__<sample> and
+#' GT__<sample> for each BAM column (t001, n001, ...).
+#'
+#' @param file (character) path to the table
+#' @param keep.features (logical) keep metadata? default TRUE
+#' @return GRangesList of junctions
+read.svaba.bps = function(file, keep.features = TRUE)
+{
+    dt = data.table::fread(file, sep = "\t", header = TRUE, quote = "", colClasses = "character")
+    nm = names(dt); nm[1] = sub("^#", "", nm[1]); nm[duplicated(nm)] = paste0(nm[duplicated(nm)], ".2")
+    data.table::setnames(dt, nm)
+    need = c("chr1", "pos1", "strand1", "chr2", "pos2", "strand2", "type", "conf")
+    if (!all(need %in% nm))
+        stop("not a svaba bps table (missing ", paste(setdiff(need, nm), collapse = ", "), "): ", file)
+    dt = dt[type != "INDEL" & conf == "PASS"]
+    if (!nrow(dt))
+        return(GRangesList())
+    flip = c("+" = "-", "-" = "+")
+    if (!all(c(dt$strand1, dt$strand2) %in% names(flip)))
+        stop("strand other than + or - in ", file)
+    bp1 = GRanges(dt$chr1, IRanges(as.integer(dt$pos1), width = 1), strand = unname(flip[dt$strand1]))
+    bp2 = GRanges(dt$chr2, IRanges(as.integer(dt$pos2), width = 1), strand = unname(flip[dt$strand2]))
+    grl = gUtils::grl.pivot(GRangesList(bp1, bp2))
+    if (keep.features)
+    {
+        num = function(x) suppressWarnings(as.numeric(x))
+        col = function(x) if (x %in% names(dt)) dt[[x]] else rep(NA_character_, nrow(dt))
+        md = data.table(EVENT = col("bp_id"), EVDNC = dt$type, FILTER = dt$conf,
+                        SPAN = num(col("span")), MAXLOD = num(col("maxlod")), SOMLOD = num(col("somlod")),
+                        SOMATIC = col("somatic") == "1",
+                        MAPQ = num(col("mapq1")), MATEMAPQ = num(col("mapq2")),
+                        HOMSEQ = col("homol"), INSERTION = col("insert"),
+                        SCTG = col("contig_and_region"), SVTYPE = "BND")
+        ## per-BAM columns: <prefix>_<path>, value GT:AD:DP:...
+        for (sc in grep("^[tn][0-9]{3}_", names(dt), value = TRUE))
+        {
+            p = sub("_.*", "", sc)
+            f = data.table::tstrsplit(dt[[sc]], ":", fixed = TRUE, keep = 1:2)
+            md[[paste0("GT__", p)]] = f[[1]]
+            md[[paste0("AD__", p)]] = num(f[[2]])
+        }
+        values(grl) = S4Vectors::DataFrame(md)
+    }
+    return(grl)
+}
+
+
 #' @name read.juncs
 #' @title read.juncs
 #'
@@ -1115,6 +1175,19 @@ read.juncs = function(rafile,
             grl = lapply(grl, function(x) {x[, c()]})
             grl = do.call("GRangesList", grl)
         }
+        grl = finalize.grl(grl,
+                          seqlengths = seqlengths,
+                          chr.convert = chr.convert,
+                          standard.only = standard.only,
+                          flipstrand = flipstrand)
+        return(grl)
+    }
+
+    ## svaba breakpoint table (bps.txt[.gz], any of the sorted/dedup/pass/somatic variants)
+    if (grepl("bps[^/]*\\.txt(\\.gz)?$", rafile))
+    {
+        if (verbose) { message("Reading svaba bps table") }
+        grl = read.svaba.bps(rafile, keep.features = keep.features)
         grl = finalize.grl(grl,
                           seqlengths = seqlengths,
                           chr.convert = chr.convert,
