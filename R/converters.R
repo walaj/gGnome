@@ -936,7 +936,10 @@ read_vcf = function (fn, gr = NULL, hg = "hg19", geno = NULL, swap.header = NULL
 #'
 #' @details
 #' Takes any svaba `bps.txt[.gz]` table (raw, sorted, dedup, pass, pass.somatic).
-#' Rows with type INDEL are dropped, as are rows whose `conf` is not PASS. The
+#' Rows with type INDEL are dropped, as are rows whose `conf` is not PASS unless
+#' `pass.only = FALSE`, which keeps the calls svaba filtered (their reason stays in
+#' the FILTER metadata column): the set to offer JaBbA as supplementary junctions
+#' (`--j.supp`), which it only uses to explain a loose end. The
 #' result is the same GRangesList read.juncs gives for the breakend VCF that
 #' `svaba tovcf --always-bnd` writes from the same table: same positions, and
 #' strands flipped from the table's (svaba gives the strand of the aligned
@@ -946,8 +949,9 @@ read_vcf = function (fn, gr = NULL, hg = "hg19", geno = NULL, swap.header = NULL
 #'
 #' @param file (character) path to the table
 #' @param keep.features (logical) keep metadata? default TRUE
+#' @param pass.only (logical) keep only rows whose `conf` is PASS? default TRUE
 #' @return GRangesList of junctions
-read.svaba.bps = function(file, keep.features = TRUE)
+read.svaba.bps = function(file, keep.features = TRUE, pass.only = TRUE)
 {
     dt = data.table::fread(file, sep = "\t", header = TRUE, quote = "", colClasses = "character")
     nm = names(dt); nm[1] = sub("^#", "", nm[1]); nm[duplicated(nm)] = paste0(nm[duplicated(nm)], ".2")
@@ -955,7 +959,7 @@ read.svaba.bps = function(file, keep.features = TRUE)
     need = c("chr1", "pos1", "strand1", "chr2", "pos2", "strand2", "type", "conf")
     if (!all(need %in% nm))
         stop("not a svaba bps table (missing ", paste(setdiff(need, nm), collapse = ", "), "): ", file)
-    dt = dt[type != "INDEL" & conf == "PASS"]
+    dt = dt[type != "INDEL" & (conf == "PASS" | !pass.only)]
     if (!nrow(dt))
         return(GRangesList())
     flip = c("+" = "-", "-" = "+")
@@ -1037,6 +1041,7 @@ read.svaba.bps = function(file, keep.features = TRUE)
 #' @param chr.convert (logical) strip chr prefix on contig names? default FALSE
 #' @param get.loose (logical) get loose ends. warning: not implemented yet!
 #' @param standard.only (logical) retain only junctions between standard assembled chromosomes. default FALSE
+#' @param pass.only (logical) svaba bps tables only: keep only rows whose filter is PASS. default TRUE
 #' @param flipstrand (logical) flip junction strands? default FALSE
 #' @param verbose (logical) default FALSE
 #' @param include.geno (logical) retain genotype/sample metadata? default TRUE
@@ -1054,6 +1059,7 @@ read.juncs = function(rafile,
                       flipstrand = FALSE,
                       verbose = FALSE,
                       include.geno = TRUE,
+                      pass.only = TRUE,
                       ...)
 {
     ## check file existence
@@ -1187,7 +1193,7 @@ read.juncs = function(rafile,
     if (grepl("bps[^/]*\\.txt(\\.gz)?$", rafile))
     {
         if (verbose) { message("Reading svaba bps table") }
-        grl = read.svaba.bps(rafile, keep.features = keep.features)
+        grl = read.svaba.bps(rafile, keep.features = keep.features, pass.only = pass.only)
         grl = finalize.grl(grl,
                           seqlengths = seqlengths,
                           chr.convert = chr.convert,
